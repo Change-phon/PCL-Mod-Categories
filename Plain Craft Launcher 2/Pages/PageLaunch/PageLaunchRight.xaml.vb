@@ -10,7 +10,97 @@ Public Class PageLaunchRight
         PanHint.Visibility =
             (BuildType <> BuildTypes.Release AndAlso VersionBranchMain = "Official" AndAlso
              CurrentRank < DonationRank.Rank23 AndAlso Not Settings.Get(Of Boolean)("HintSnapshot")).ToVisibility
+        '数据统计
+        If Not IsStatsInit Then
+            IsStatsInit = True
+            AddHandler McInstanceListLoader.LoadingStateChanged, AddressOf RefreshStats
+            StatsTimer.Start()
+        End If
+        PanStats.Visibility = If(Settings.Get(Of Integer)("UiCustomType") = 0, Visibility.Visible, Visibility.Collapsed)
+        RefreshStats()
     End Sub
+
+#Region "数据统计"
+
+    Private IsStatsInit As Boolean = False
+    Private _StatsInstance As McInstance = Nothing
+    Private WithEvents StatsTimer As New DispatcherTimer With {.Interval = TimeSpan.FromSeconds(1)}
+
+    Private Sub StatsTimer_Tick(sender As Object, e As EventArgs) Handles StatsTimer.Tick
+        If Not ReferenceEquals(McInstanceSelected, _StatsInstance) Then RefreshStats()
+    End Sub
+
+    Private Function GetVersionCount() As Integer
+        Try
+            Dim Count As Integer = 0
+            For Each InstanceList In McInstanceList.Values
+                Count += InstanceList.Count
+            Next
+            If Count > 0 Then Return Count
+        Catch
+            '版本列表未加载时使用目录回退
+        End Try
+        Try
+            Return DirectoryUtils.EnumerateDirectories(McFolderSelected & "versions").Count()
+        Catch
+            Return 0
+        End Try
+    End Function
+
+    Private Sub RefreshStats()
+        If PanStats Is Nothing Then Return
+        Dim Instance As McInstance = McInstanceSelected
+        _StatsInstance = Instance
+        Dim VersionCount As Integer = GetVersionCount()
+        If Instance Is Nothing Then
+            LabStatsInstance.Text = "当前版本：未选择"
+            LabStatsVersions.Text = VersionCount.ToString()
+            LabStatsMods.Text = "—"
+            LabStatsSaves.Text = "—"
+            LabStatsSize.Text = "—"
+            Return
+        End If
+        LabStatsInstance.Text = "当前版本：" & Instance.Name
+        RunInThread(
+        Sub()
+            Dim ModCount As Integer = 0
+            Dim SaveCount As Integer = 0
+            Dim Size As Long = 0
+            Try
+                ModCount = DirectoryUtils.EnumerateFiles(Instance.PathIndie & "mods").
+                    Count(Function(f) f.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) OrElse
+                                      f.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase))
+            Catch ex As Exception
+                Logger.Warn(ex, "统计数据：读取 Mod 数量失败")
+            End Try
+            Try
+                SaveCount = DirectoryUtils.EnumerateDirectories(Instance.PathIndie & "saves").Count()
+            Catch ex As Exception
+                Logger.Warn(ex, "统计数据：读取存档数量失败")
+            End Try
+            Try
+                For Each FilePath In DirectoryUtils.EnumerateFiles(Instance.PathVersion, True)
+                    Try
+                        Size += New FileInfo(FilePath).Length
+                    Catch
+                        '文件在统计期间被移动或删除时忽略
+                    End Try
+                Next
+            Catch ex As Exception
+                Logger.Warn(ex, "统计数据：读取版本目录大小失败")
+            End Try
+            RunInUi(
+            Sub()
+                If Not ReferenceEquals(Instance, _StatsInstance) Then Return
+                LabStatsVersions.Text = VersionCount.ToString()
+                LabStatsMods.Text = ModCount.ToString()
+                LabStatsSaves.Text = SaveCount.ToString()
+                LabStatsSize.Text = StringUtils.FormatByteSize(Size)
+            End Sub)
+        End Sub)
+    End Sub
+
+#End Region
 
 #Region "主页"
 
