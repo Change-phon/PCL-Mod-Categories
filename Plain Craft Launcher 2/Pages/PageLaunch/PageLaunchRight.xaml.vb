@@ -1,4 +1,4 @@
-Imports System.Windows.Threading
+﻿Imports System.Windows.Threading
 
 Public Class PageLaunchRight
     Implements IRefreshable, IDispatcherUnhandledException
@@ -24,6 +24,9 @@ Public Class PageLaunchRight
 
     Private IsStatsInit As Boolean = False
     Private _StatsInstance As McInstance = Nothing
+    Private _AllSaves As New List(Of SaveInfo)
+    Private _ShowAllSaves As Boolean = False
+    Private _ShowMoreStats As Boolean = False
     Private WithEvents StatsTimer As New DispatcherTimer With {.Interval = TimeSpan.FromSeconds(1)}
 
     Private Sub StatsTimer_Tick(sender As Object, e As EventArgs) Handles StatsTimer.Tick
@@ -54,17 +57,27 @@ Public Class PageLaunchRight
         Dim VersionCount As Integer = GetVersionCount()
         If Instance Is Nothing Then
             LabStatsInstance.Text = "当前版本：未选择"
+            LabStatsPlayTime.Text = "—"
+            LabStatsTotalTime.Text = "总游玩：—"
+            LabStatsRecent.Text = "最近 7 天：—"
             LabStatsVersions.Text = VersionCount.ToString()
             LabStatsMods.Text = "—"
             LabStatsSaves.Text = "—"
             LabStatsSize.Text = "—"
+            LabSavesTitle.Text = "存档解析 (0)"
+            PanSaves.Children.Clear()
+            LabNoSaves.Visibility = Visibility.Visible
+            BtnSavesMore.Visibility = Visibility.Collapsed
             Return
         End If
         LabStatsInstance.Text = "当前版本：" & Instance.Name
         RunInThread(
         Sub()
+            Dim Sessions = PlayTimeStore.LoadSessions()
+            Dim Summary = PlayTimeStore.Summarize()
+            Dim CurrentPlay = PlayTimeStore.SummarizeInstance(Instance.Name)
+            Dim Saves = SaveParser.LoadSaves(Instance)
             Dim ModCount As Integer = 0
-            Dim SaveCount As Integer = 0
             Dim Size As Long = 0
             Try
                 ModCount = DirectoryUtils.EnumerateFiles(Instance.PathIndie & "mods").
@@ -74,14 +87,9 @@ Public Class PageLaunchRight
                 Logger.Warn(ex, "统计数据：读取 Mod 数量失败")
             End Try
             Try
-                SaveCount = DirectoryUtils.EnumerateDirectories(Instance.PathIndie & "saves").Count()
-            Catch ex As Exception
-                Logger.Warn(ex, "统计数据：读取存档数量失败")
-            End Try
-            Try
-                For Each FilePath In DirectoryUtils.EnumerateFiles(Instance.PathVersion, True)
+                For Each FileItem In DirectoryUtils.EnumerateFiles(Instance.PathVersion, True)
                     Try
-                        Size += New FileInfo(FilePath).Length
+                        Size += New FileInfo(FileItem).Length
                     Catch
                         '文件在统计期间被移动或删除时忽略
                     End Try
@@ -92,13 +100,58 @@ Public Class PageLaunchRight
             RunInUi(
             Sub()
                 If Not ReferenceEquals(Instance, _StatsInstance) Then Return
+                LabStatsPlayTime.Text = If(CurrentPlay.TotalSeconds >= 1, FormatDuration(CurrentPlay), "暂无记录")
+                LabStatsTotalTime.Text = "总游玩：" & FormatDuration(Summary.Total)
+                LabStatsRecent.Text = "最近 7 天：" & FormatDuration(Summary.Recent) & " · " & Summary.RecentCount & " 次"
                 LabStatsVersions.Text = VersionCount.ToString()
                 LabStatsMods.Text = ModCount.ToString()
-                LabStatsSaves.Text = SaveCount.ToString()
+                LabStatsSaves.Text = Saves.Count.ToString()
                 LabStatsSize.Text = StringUtils.FormatByteSize(Size)
+                _AllSaves = Saves
+                LabSavesTitle.Text = $"存档解析 ({Saves.Count})"
+                RenderSaves()
             End Sub)
         End Sub)
     End Sub
+
+    Private Sub RenderSaves()
+        PanSaves.Children.Clear()
+        If _AllSaves.Count = 0 Then
+            LabNoSaves.Visibility = Visibility.Visible
+            BtnSavesMore.Visibility = Visibility.Collapsed
+            Return
+        End If
+        LabNoSaves.Visibility = Visibility.Collapsed
+        Dim ShowCount = If(_ShowAllSaves, _AllSaves.Count, Math.Min(3, _AllSaves.Count))
+        For i = 0 To ShowCount - 1
+            Dim Save = _AllSaves(i)
+            PanSaves.Children.Add(New MyListItem With {
+                .Title = Save.Name,
+                .Info = $"{Save.GameMode} · {Save.McVersion} · {StringUtils.FormatTimeSpan(Save.LastPlayed - Date.Now, False)} · {StringUtils.FormatByteSize(Save.Size)}",
+                .Height = 40,
+                .IsHitTestVisible = False
+            })
+        Next
+        BtnSavesMore.Visibility = If(_AllSaves.Count > 3, Visibility.Visible, Visibility.Collapsed)
+        BtnSavesMore.Text = If(_ShowAllSaves, "收起", "展开全部")
+    End Sub
+
+    Private Sub BtnSavesMore_Click(sender As Object, e As EventArgs) Handles BtnSavesMore.Click
+        _ShowAllSaves = Not _ShowAllSaves
+        RenderSaves()
+    End Sub
+
+    Private Sub BtnMoreStats_Click(sender As Object, e As EventArgs) Handles BtnMoreStats.Click
+        _ShowMoreStats = Not _ShowMoreStats
+        PanMoreStats.Visibility = If(_ShowMoreStats, Visibility.Visible, Visibility.Collapsed)
+        BtnMoreStats.Text = If(_ShowMoreStats, "收起统计", "更多统计")
+    End Sub
+
+    Private Function FormatDuration(Value As TimeSpan) As String
+        If Value.TotalHours >= 1 Then Return $"{CInt(Math.Floor(Value.TotalHours))} 小时 {Value.Minutes} 分"
+        If Value.TotalMinutes >= 1 Then Return $"{CInt(Math.Floor(Value.TotalMinutes))} 分钟"
+        Return "不到 1 分钟"
+    End Function
 
 #End Region
 
@@ -387,3 +440,4 @@ Public Class PageLaunchRight
 #End Region
 
 End Class
+
